@@ -1,0 +1,43 @@
+name: 攻略资料审核
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+  issues:
+    types: [opened, edited]
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: research-${{ github.event.issue.number || 'scheduled' }}
+  cancel-in-progress: false
+jobs:
+  draft:
+    if: github.event_name != 'issues' || (startsWith(github.event.issue.title, '资料投稿') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 检查周期并整理候选
+        env:
+          INTERVAL: ${{ vars.SEARCH_INTERVAL_DAYS || '14' }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/research.py
+      - name: 提交候选修改供维护者审核
+        if: env.DRAFT_BRANCH != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$DRAFT_BRANCH"
+          git add docs/
+          git commit -m "增加待核验的资料条目"
+          git push origin "HEAD:refs/heads/$DRAFT_BRANCH"
+          gh pr create --base "$BASE" --head "$DRAFT_BRANCH" --title "审核攻略资料 $DRAFT_BRANCH" --body "核对原文与适用环境，实际复现后将候选说明改写为操作步骤。核验完毕再合并。"
+      - name: 记录成功搜索日期
+        if: env.SEARCH_DATE != ''
+        run: git push origin "HEAD:refs/tags/search-$SEARCH_DATE"
